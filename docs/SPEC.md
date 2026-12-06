@@ -32,9 +32,15 @@ M6 firmware_gate_cache ──┴────────────────
 - `airspace_ban_rules`: 带 `priority`、`action`（`DENY` / `WARN` / `ALLOW`）、`airspace_zone`、`effective_from`、`effective_until` 的空域规则列表
 
 ### 2.3 输出契约
-- **合规纠偏召回集**（`debiased_ranking.candidates`）：包含 `sku`、`fused_score`、`raw_ctr`、`effective_propensity`、`ips_weight`、`ips_relevance`、`final_score`、`final_rank`、`rank_delta`、`compliance_action`、`warnings`。
+- **合规纠偏召回集**（`debiased_ranking.candidates`）：包含 `sku`、`fused_score`、`raw_ctr`、`effective_propensity`、`ips_weight`、`ips_relevance`、`final_score`、`final_rank`、`rank_delta`、`compliance_action`、`warnings`，并扩展 `is_oem_standard`、`warning_discount_factor`、`cold_start`、`evidence_invalidated`、`effective_click_relevance`、`ranking_tier`。
+- **M5 排序保护摘要**（`debiased_ranking` 顶层）：`cold_start_neutral_relevance`（冷启动中性点击相关度）、`stale_evidence_skus` / `stale_evidence_log_count`（被策略版本/摘要门控剔除的过期证据）、`accepted_evidence_log_count`（实际参与排位的新鲜证据数）。
 - **空域禁改件拦截单**（`airspace_compliance.blocked_tickets`）：包含 `ticket_id`、`sku`、`policy_version`、`rule_id`、`block_category`（`banned_mod_sku` / `firmware_incompatible` / `airframe_mismatch` / `voltage_gate_mismatch` / `airspace_rule_deny` / `missing_compliance_metadata`）、`reason`、`airspace_zone`、`evaluated_at`。
 - **守恒审计台账**（`audit_record`）：记录 `conservation_ok` 及四项核验不变量，持久化至 SQLite WAL 表 `recall_audit_ledger` 与 `blocked_mod_tickets`，导出报告采用同目录临时文件 `fsync` + `os.replace` 原子替换并附带 `report_checksum_sha256`。
+
+### 2.4 M5 排序保护规则（冷启动 / 告警折价 / 证据失效）
+1. **零曝光冷启动保护（INV-09）**：零曝光或无任何可用新鲜点击证据的配件标记 `cold_start=true`，其点击项不再按零相关度处理，而是注入当前候选集内有证据配件的平均 IPS 相关度 `cold_start_neutral_relevance`，保证零点击不会把新原厂件压到检索相关度本应处于的位置之下。可由 `ips_debias.cold_start_neutral_enabled=false` 关闭。
+2. **空域告警排序折价（INV-10）**：M4 裁决为 `WARN` 的配件在 M5 先乘 `warning_score_discount`（默认 0.85），再进入硬性排位分层——`ranking_tier` 依次为 0（无告警原厂件）、1（无告警非原厂件）、2（告警件）。因此任何带告警标记的配件都不可能压过同等（乃至略低）相关度的无告警原厂件；折价系数与告警说明在 `warning_discount_factor` 与 `warnings` 中可审计。
+3. **策略升版证据失效（INV-11）**：每条 `PilotClickExposureLog` 可携带 `evidence_policy_version` 与 `evidence_config_digest`。M5 仅接受版本号与配置摘要同时匹配当前 M6 快照的证据；无版本号的历史日志锚定 `legacy_policy_baseline_version`（默认 1），策略一旦升版即整体判旧。被剔除的证据计入 `stale_evidence_skus` / `stale_evidence_log_count`，对应配件按冷启动处理（`evidence_invalidated=true`），旧点击绝不参与新排位。
 
 ## 3. SQLite WAL 表结构
 

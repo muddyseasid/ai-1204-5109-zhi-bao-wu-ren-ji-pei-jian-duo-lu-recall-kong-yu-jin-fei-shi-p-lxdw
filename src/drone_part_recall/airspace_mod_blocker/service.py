@@ -152,6 +152,9 @@ class AirspaceModBlockerService:
                     compliance_action=decision.action,
                     matched_rule_id=decision.winning_rule_id,
                     warnings=warnings,
+                    is_oem_standard="oem_standard"
+                    in {str(tag).strip().lower() for tag in meta.mod_tags},
+                    mod_tags=meta.mod_tags,
                 )
             )
 

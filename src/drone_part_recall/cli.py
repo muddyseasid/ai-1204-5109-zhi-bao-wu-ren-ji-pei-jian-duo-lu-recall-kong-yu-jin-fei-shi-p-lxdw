@@ -114,6 +114,14 @@ class DroneRecallOrchestrator:
                 max_ips_weight=float(ips_cfg.get("max_ips_weight", 12.0)),
                 position_decay_eta=float(ips_cfg.get("position_decay_eta", 0.65)),
                 debias_blend_alpha=float(ips_cfg.get("debias_blend_alpha", 0.35)),
+                warning_score_discount=float(ips_cfg.get("warning_score_discount", 0.85)),
+                cold_start_neutral_enabled=bool(
+                    ips_cfg.get("cold_start_neutral_enabled", True)
+                ),
+                legacy_policy_baseline_version=int(
+                    ips_cfg.get("legacy_policy_baseline_version", 1)
+                ),
+                oem_marker_tag=str(ips_cfg.get("oem_marker_tag", "oem_standard")),
             )
         )
 

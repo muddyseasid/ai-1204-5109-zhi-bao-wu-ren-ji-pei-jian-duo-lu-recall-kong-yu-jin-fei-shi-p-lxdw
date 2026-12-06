@@ -65,6 +65,8 @@ class ApprovedPartCandidate:
     compliance_action: str
     matched_rule_id: str
     warnings: tuple[str, ...] = ()
+    is_oem_standard: bool = False
+    mod_tags: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -77,6 +79,8 @@ class ApprovedPartCandidate:
             "compliance_action": self.compliance_action,
             "matched_rule_id": self.matched_rule_id,
             "warnings": list(self.warnings),
+            "is_oem_standard": self.is_oem_standard,
+            "mod_tags": list(self.mod_tags),
         }
 
 

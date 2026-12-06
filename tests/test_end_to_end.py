@@ -230,6 +230,105 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertTrue(out["audit_record"]["conservation"]["conservation_ok"])
         self.assertEqual(out["merged_recall"]["degraded_mode"], "single_channel_fallback")
 
+    def test_cold_start_warn_discount_and_stale_evidence_ranking_safeguards(self) -> None:
+        """Cold-start OEM protection, WARN discount, and post-update evidence invalidation via the recall entry."""
+        orch = DroneRecallOrchestrator.from_paths(
+            db_path=self.db_path,
+            policy_path=self.policy_path,
+        )
+        payload = {
+            "scenario": "ranking_safeguard_verify",
+            "query_time": "2026-06-15T06:30:00Z",
+            "airspace_zone": "HEILONGJIANG-NORTH",
+            "pilot_query": {
+                "query_id": "QRY-SAFE-001",
+                "pilot_id": "PILOT-SAFE",
+                "airframe_model": "T50",
+                "firmware_version": "01.04.0200",
+                "query_text": "T50 离心喷头 折叠桨叶 维修 替换",
+                "top_k": 8,
+                "target_specs": {
+                    "rated_voltage_v": 52.0, "max_current_a": 120.0, "mount_pitch_mm": 32.0,
+                    "shaft_diameter_mm": 12.0, "flow_rate_lpm": 8.0, "connector_pins": 6.0,
+                    "pwm_freq_hz": 400.0, "ip_rating_code": 67.0,
+                },
+            },
+            "catalog_parts": [
+                {
+                    "sku": "OEM-T50-NOZ-NEW", "part_name": "T50 新型原厂离心喷头",
+                    "category": "nozzle", "airframe_models": ["T50"],
+                    "min_firmware": "01.02.0400", "max_firmware": "02.08.9999",
+                    "description": "T50 原厂离心喷头 52V 维修替换件",
+                    "mod_tags": ["oem_standard"], "is_banned_mod": False,
+                    "specs": {
+                        "rated_voltage_v": 52.0, "max_current_a": 18.0, "mount_pitch_mm": 32.0,
+                        "shaft_diameter_mm": 10.0, "flow_rate_lpm": 8.0, "connector_pins": 6.0,
+                        "pwm_freq_hz": 400.0, "ip_rating_code": 67.0,
+                    },
+                },
+                {
+                    "sku": "TP-T50-BLD-OLDHOT", "part_name": "副厂折叠桨叶 旧热门",
+                    "category": "blade", "airframe_models": ["T50"],
+                    "min_firmware": "01.02.0400", "max_firmware": "02.08.9999",
+                    "description": "副厂桨叶 动平衡核查",
+                    "mod_tags": ["third_party_blade"], "is_banned_mod": False,
+                    "specs": {
+                        "rated_voltage_v": 52.0, "max_current_a": 110.0, "mount_pitch_mm": 32.0,
+                        "shaft_diameter_mm": 12.0, "flow_rate_lpm": 0.0, "connector_pins": 4.0,
+                        "pwm_freq_hz": 400.0, "ip_rating_code": 65.0,
+                    },
+                },
+            ],
+            "click_logs": [
+                {"sku": "TP-T50-BLD-OLDHOT", "position": 1, "impressions": 800, "clicks": 320,
+                 "logged_propensity": 0.95, "evidence_policy_version": 1},
+                {"sku": "OEM-T50-NOZ-NEW", "position": 10, "impressions": 0, "clicks": 0,
+                 "evidence_policy_version": 1},
+            ],
+        }
+
+        run_v1 = orch.execute_recall_payload(payload)
+        debias_v1 = run_v1["debiased_ranking"]
+        self.assertEqual(debias_v1["candidates"][0]["sku"], "OEM-T50-NOZ-NEW")
+        new_oem = debias_v1["candidates"][0]
+        self.assertTrue(new_oem["cold_start"])
+        self.assertGreater(new_oem["effective_click_relevance"], 0.0)
+        warn_part = next(c for c in debias_v1["candidates"] if c["sku"] == "TP-T50-BLD-OLDHOT")
+        self.assertEqual(warn_part["compliance_action"], "WARN")
+        self.assertLess(warn_part["warning_discount_factor"], 1.0)
+        self.assertEqual(warn_part["ranking_tier"], 2)
+        self.assertTrue(run_v1["audit_record"]["conservation"]["conservation_ok"])
+
+        # Airspace policy bump invalidates all v1-stamped click evidence.
+        orch.firmware_gate.update_gate(
+            FirmwareGateUpdateRequest(
+                policy_key=orch.firmware_gate.policy_key,
+                expected_version=1,
+                updated_by="airspace-admin",
+                change_note="Airspace refresh invalidates historical clicks",
+                add_airspace_rules=(
+                    {
+                        "rule_id": "RULE-ZONE-RES-007", "priority": 60, "action": "WARN",
+                        "airspace_zone": "HEILONGJIANG-NORTH", "airframe_models": ["T50"],
+                        "mod_tags": ["third_party_blade"],
+                        "effective_from": "2026-06-20T00:00:00Z",
+                        "effective_until": None, "reason": "Renewed balance advisory",
+                    },
+                ),
+            )
+        )
+        run_v2 = orch.execute_recall_payload(payload)
+        debias_v2 = run_v2["debiased_ranking"]
+        self.assertEqual(debias_v2["policy_version"], 2)
+        self.assertEqual(debias_v2["accepted_evidence_log_count"], 0)
+        self.assertEqual(debias_v2["stale_evidence_log_count"], 2)
+        self.assertIn("TP-T50-BLD-OLDHOT", debias_v2["stale_evidence_skus"])
+        old_hot = next(c for c in debias_v2["candidates"] if c["sku"] == "TP-T50-BLD-OLDHOT")
+        self.assertEqual(old_hot["raw_ctr"], 0.0)
+        self.assertTrue(old_hot["evidence_invalidated"])
+        self.assertEqual(debias_v2["candidates"][0]["sku"], "OEM-T50-NOZ-NEW")
+        self.assertTrue(run_v2["audit_record"]["conservation"]["conservation_ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

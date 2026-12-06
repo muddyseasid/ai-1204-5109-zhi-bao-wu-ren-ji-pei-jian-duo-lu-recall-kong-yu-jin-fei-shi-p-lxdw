@@ -166,6 +166,8 @@ class TestAirspaceModBlocker(unittest.TestCase):
         self.assertEqual(len(res.approved_parts), 1)
         self.assertEqual(res.approved_parts[0].sku, "TP-BLADE")
         self.assertEqual(res.approved_parts[0].compliance_action, "WARN")
+        self.assertFalse(res.approved_parts[0].is_oem_standard)
+        self.assertIn("third_party_blade", res.approved_parts[0].mod_tags)
         self.assertEqual(len(res.blocked_tickets), 2)
         categories = {t.sku: t.block_category for t in res.blocked_tickets}
         self.assertEqual(categories["MOD-RNG-9000"], "banned_mod_sku")
